@@ -68,6 +68,31 @@ namespace MathPlatform.API.Controllers
 
             return Ok(new { message = "Şifrə uğurla dəyişdirildi!" });
         }
+
+        // POST /api/auth/update-profile
+        [HttpPost("update-profile")]
+        public async Task<IActionResult> UpdateProfile([FromBody] UpdateProfileRequest req)
+        {
+            var user = await _db.Users.FindAsync(req.UserId);
+            if (user == null) return NotFound(new { error = "İstifadəçi tapılmadı." });
+
+            // Check if new username already taken by someone else
+            var exists = await _db.Users.AnyAsync(u => u.Username.ToLower() == req.Username.ToLower().Trim() && u.Id != req.UserId);
+            if (exists)
+                return BadRequest(new { error = "Bu username artıq başqası tərəfindən istifadə olunur!" });
+
+            user.FullName = req.FullName.Trim();
+            user.Username = req.Username.Trim();
+
+            if (!string.IsNullOrWhiteSpace(req.NewPassword))
+            {
+                user.PasswordHash = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(req.NewPassword));
+                user.IsTemporaryPassword = false;
+            }
+
+            await _db.SaveChangesAsync();
+            return Ok(new { message = "Profil uğurla yeniləndi!", fullName = user.FullName, username = user.Username });
+        }
     }
 
     public class LoginRequest
@@ -80,5 +105,13 @@ namespace MathPlatform.API.Controllers
     {
         public Guid UserId { get; set; }
         public string NewPassword { get; set; } = string.Empty;
+    }
+
+    public class UpdateProfileRequest
+    {
+        public Guid UserId { get; set; }
+        public string FullName { get; set; } = string.Empty;
+        public string Username { get; set; } = string.Empty;
+        public string? NewPassword { get; set; }
     }
 }
