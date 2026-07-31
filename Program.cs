@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using MathPlatform.Infrastructure.Data;
 using MathPlatform.Infrastructure.Services;
 using MathPlatform.Core.Entities;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -33,9 +34,10 @@ var databaseUrl = Environment.GetEnvironmentVariable("DATABASE_URL");
 
 if (!string.IsNullOrEmpty(databaseUrl))
 {
-    // Render/Heroku postgres:// URL format
+    var connString = ParseDatabaseUrl(databaseUrl);
+    Console.WriteLine($"[DB Config] Using PostgreSQL connection.");
     builder.Services.AddDbContext<AppDbContext>(options =>
-        options.UseNpgsql(ParseDatabaseUrl(databaseUrl)));
+        options.UseNpgsql(connString));
 }
 else if (Environment.GetEnvironmentVariable("USE_POSTGRES") == "true")
 {
@@ -98,11 +100,49 @@ if (publicPath != null)
 app.MapControllers();
 app.Run();
 
-static string ParseDatabaseUrl(string uriString)
+static string ParseDatabaseUrl(string databaseUrl)
 {
-    var uri = new Uri(uriString);
-    var userInfo = uri.UserInfo.Split(':');
-    var user = userInfo[0];
-    var password = userInfo.Length > 1 ? userInfo[1] : "";
-    return $"Host={uri.Host};Port={uri.Port};Database={uri.AbsolutePath.TrimStart('/')};Username={user};Password={password};SSL Mode=Require;Trust Server Certificate=true;";
+    // If it's already a standard connection string (contains '='), return as-is
+    if (databaseUrl.Contains("Host=") || databaseUrl.Contains("Server="))
+    {
+        return databaseUrl;
+    }
+
+    try
+    {
+        // Normalize scheme for Uri parser
+        var uriString = databaseUrl;
+        if (uriString.StartsWith("postgres://"))
+        {
+            uriString = "postgresql://" + uriString.Substring("postgres://".Length);
+        }
+
+        var uri = new Uri(uriString);
+        var userInfo = uri.UserInfo.Split(new[] { ':' }, 2);
+        var user = userInfo.Length > 0 ? System.Net.WebUtility.UrlDecode(userInfo[0]) : "";
+        var password = userInfo.Length > 1 ? System.Net.WebUtility.UrlDecode(userInfo[1]) : "";
+        var host = uri.Host;
+        
+        // Ensure port is NEVER negative (-1)
+        var portNumber = (uri.Port > 0) ? uri.Port : 5432;
+        var dbName = uri.AbsolutePath.TrimStart('/');
+
+        // Use official NpgsqlConnectionStringBuilder to build valid connection string
+        var builder = new NpgsqlConnectionStringBuilder
+        {
+            Host = host,
+            Port = portNumber,
+            Database = dbName,
+            Username = user,
+            Password = password,
+            SslMode = SslMode.Require
+        };
+
+        return builder.ConnectionString;
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[ParseDatabaseUrl Error] {ex.Message}");
+        return databaseUrl;
+    }
 }
