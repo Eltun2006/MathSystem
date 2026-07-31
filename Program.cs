@@ -86,20 +86,39 @@ app.UseSwaggerUI(c =>
     c.SwaggerEndpoint("/swagger/v1/swagger.json", "MathPlatform API v1");
 });
 
-// Serve static files from /public for production frontend deployment
-var publicPath = Path.Combine(builder.Environment.ContentRootPath, "public");
-if (Directory.Exists(publicPath))
+// Serve static files - try multiple base path strategies for Docker/Render compatibility
+var possiblePublicPaths = new[]
 {
+    Path.Combine(builder.Environment.ContentRootPath, "public"),
+    Path.Combine(AppContext.BaseDirectory, "public"),
+    Path.Combine(Directory.GetCurrentDirectory(), "public"),
+    "/app/public"
+};
+
+var publicPath = possiblePublicPaths.FirstOrDefault(Directory.Exists);
+
+if (publicPath != null)
+{
+    var fileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(publicPath);
+
     app.UseDefaultFiles(new DefaultFilesOptions
     {
-        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(publicPath),
-        RequestPath = ""
+        FileProvider = fileProvider,
+        RequestPath = "",
+        DefaultFileNames = new[] { "index.html" }
     });
+
     app.UseStaticFiles(new StaticFileOptions
     {
-        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(publicPath),
+        FileProvider = fileProvider,
         RequestPath = ""
     });
+}
+else
+{
+    // Debug: log searched paths if none found
+    app.Logger.LogWarning("Static files 'public' directory NOT FOUND. Searched: {paths}",
+        string.Join(", ", possiblePublicPaths));
 }
 
 app.UseAuthorization();

@@ -8,6 +8,9 @@ RUN dotnet restore "MathPlatform.csproj"
 COPY . .
 RUN dotnet publish "MathPlatform.csproj" -c Release -o /app/publish /p:UseAppHost=false
 
+# Explicitly ensure public static files are copied to published output
+RUN cp -r public /app/publish/public || true
+
 FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS final
 WORKDIR /app
 COPY --from=build /app/publish .
