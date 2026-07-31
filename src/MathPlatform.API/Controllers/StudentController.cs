@@ -39,6 +39,7 @@ namespace MathPlatform.API.Controllers
                     c.Title,
                     type = c.Type.ToString(),
                     youTubeUrl = c.YouTubeUrl,
+                    filePath = c.FilePath,
                     descriptionOrHtml = c.DescriptionOrHtml,
                     solutionHtml = c.SolutionHtml,
                     timeLimitMinutes = c.TimeLimitMinutes,

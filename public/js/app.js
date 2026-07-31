@@ -35,10 +35,27 @@ function clearSession() {
   localStorage.removeItem('mathSession');
 }
 
-// Exam state
+// Exam & Image state
 let examTimerInterval = null;
 let examTimeRemaining = 0;
 let studentAnswersState = {};
+let uploadedImageDataUrl = '';
+
+function previewContentImage(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(evt) {
+    uploadedImageDataUrl = evt.target.result;
+    const imgEl = document.getElementById('image-preview-element');
+    const container = document.getElementById('image-preview-container');
+    if (imgEl && container) {
+      imgEl.src = uploadedImageDataUrl;
+      container.classList.remove('hidden');
+    }
+  };
+  reader.readAsDataURL(file);
+}
 
 // =========================================================
 // INIT
@@ -321,7 +338,19 @@ async function loadTeacherTab(tab, session) {
         </div>
         <div class="form-group">
           <label>Sınaq Linki / YouTube URL / Sual mətni:</label>
-          <input type="text" id="content-payload" class="input-control" placeholder="Məs: Sınaq linki (Google Forms, Quizizz və s.) və ya YouTube URL">
+          <input type="text" id="content-payload" class="input-control" placeholder="Məs: Sınaq linki (Google Forms, Quizizz s.) və ya YouTube URL">
+        </div>
+        <div class="form-group">
+          <label>📸 Sual Şəkli (Fayl seçin / Şəkil çəkin və ya URL yapışdırın):</label>
+          <input type="file" id="content-image-file" class="input-control" accept="image/*" capture="environment" onchange="previewContentImage(event)">
+          <input type="text" id="content-image-url" class="input-control" placeholder="və ya Şəkil URL-i yapışdırın (https://...)" style="margin-top:0.4rem;">
+          <div id="image-preview-container" class="hidden" style="margin-top:0.6rem;text-align:center;">
+            <img id="image-preview-element" style="max-width:100%;max-height:220px;border-radius:8px;border:1px solid var(--border-color);" alt="Şəkil Önbaxışı">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>💡 Həll Yolu (İstəyə bağlı):</label>
+          <textarea id="content-solution" class="input-control" rows="2" placeholder="Sualın həll yolu və ya addımları..."></textarea>
         </div>
         <div class="form-group">
           <label>🔒 Müəllim Üçün Gizli Not:</label>
@@ -418,6 +447,9 @@ async function publishContent() {
   const note = document.getElementById('teacher-note').value.trim();
   const selectedGroups = Array.from(document.querySelectorAll('input[name="assign-group"]:checked')).map(cb => cb.value);
   const msgEl = document.getElementById('content-msg');
+  const imageUrlInput = document.getElementById('content-image-url')?.value.trim();
+  const solutionInput = document.getElementById('content-solution')?.value.trim();
+  const filePath = uploadedImageDataUrl || imageUrlInput || null;
 
   if (!title) return alert('Başlıq daxil edin.');
   if (!selectedGroups.length) return alert('Ən azı 1 qrup seçin.');
@@ -427,7 +459,9 @@ async function publishContent() {
       title,
       type,
       youTubeUrl: type === 2 ? payload : null,
+      filePath: filePath,
       descriptionOrHtml: (type === 1 || type === 3) ? payload : null,
+      solutionHtml: solutionInput || null,
       timeLimitMinutes: type === 1 ? 15 : null,
       teacherPrivateNote: note || null,
       teacherId: session.id,
@@ -437,6 +471,11 @@ async function publishContent() {
     msgEl.innerHTML = `<span style="color:var(--accent-success);">✅ "${title}" uğurla dərc edildi!</span>`;
     document.getElementById('content-title').value = '';
     document.getElementById('content-payload').value = '';
+    if (document.getElementById('content-image-url')) document.getElementById('content-image-url').value = '';
+    if (document.getElementById('content-solution')) document.getElementById('content-solution').value = '';
+    if (document.getElementById('content-image-file')) document.getElementById('content-image-file').value = '';
+    if (document.getElementById('image-preview-container')) document.getElementById('image-preview-container').classList.add('hidden');
+    uploadedImageDataUrl = '';
     document.getElementById('teacher-note').value = '';
   } catch (err) {
     msgEl.innerHTML = `<span style="color:var(--accent-danger);">❌ ${err.message}</span>`;
@@ -544,11 +583,17 @@ function renderStudentCard(item) {
   }
 
   if (item.type === 'DiscussionProblem' || item.type === '3') {
+    const problemImg = item.filePath || item.filepath || item.FilePath || '';
+    const imgHtml = problemImg 
+      ? `<div style="margin-top:0.8rem;text-align:center;"><img src="${problemImg}" style="max-width:100%;max-height:450px;border-radius:var(--radius-md);border:1px solid var(--border-color);" alt="Sual Şəkli"></div>`
+      : '';
+
     return `
       <div class="card">
         <span class="badge badge-green">Tartışmalı Sual</span>
         <h3 style="margin-top:0.5rem;font-size:1.1rem;">${item.title}</h3>
         <p style="margin-top:0.5rem;font-size:0.95rem;">${item.descriptionOrHtml || ''}</p>
+        ${imgHtml}
         <button class="btn btn-secondary" style="margin-top:1rem;" onclick="toggleSolution('${item.id}')">💡 Həll Yolunu Göstər</button>
         <div id="sol-${item.id}" class="hidden" style="margin-top:1rem;padding:1rem;background:rgba(15,23,42,0.8);border-radius:var(--radius-md);border:1px solid var(--accent-success);">
           ${item.solutionHtml || 'Həll daxil edilməyib'}

@@ -158,6 +158,7 @@ namespace MathPlatform.API.Controllers
                 Title = dto.Title,
                 Type = dto.Type,
                 YouTubeUrl = dto.YouTubeUrl,
+                FilePath = dto.FilePath,
                 DescriptionOrHtml = dto.DescriptionOrHtml,
                 SolutionHtml = dto.SolutionHtml,
                 TimeLimitMinutes = dto.TimeLimitMinutes,
@@ -243,6 +244,7 @@ namespace MathPlatform.API.Controllers
         public string Title { get; set; } = string.Empty;
         public ContentType Type { get; set; }
         public string? YouTubeUrl { get; set; }
+        public string? FilePath { get; set; }
         public string? DescriptionOrHtml { get; set; }
         public string? SolutionHtml { get; set; }
         public int? TimeLimitMinutes { get; set; }
