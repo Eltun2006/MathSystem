@@ -320,8 +320,8 @@ async function loadTeacherTab(tab, session) {
           <input type="text" id="content-title" class="input-control" placeholder="Məs: Triqonometriya sınaq 1">
         </div>
         <div class="form-group">
-          <label>YouTube Link / Sual mətni:</label>
-          <input type="text" id="content-payload" class="input-control" placeholder="https://www.youtube.com/embed/... və ya sual mətni">
+          <label>Sınaq Linki / YouTube URL / Sual mətni:</label>
+          <input type="text" id="content-payload" class="input-control" placeholder="Məs: Sınaq linki (Google Forms, Quizizz və s.) və ya YouTube URL">
         </div>
         <div class="form-group">
           <label>🔒 Müəllim Üçün Gizli Not:</label>
@@ -427,17 +427,12 @@ async function publishContent() {
       title,
       type,
       youTubeUrl: type === 2 ? payload : null,
-      descriptionOrHtml: type === 3 ? payload : null,
+      descriptionOrHtml: (type === 1 || type === 3) ? payload : null,
       timeLimitMinutes: type === 1 ? 15 : null,
       teacherPrivateNote: note || null,
       teacherId: session.id,
       targetGroupIds: selectedGroups,
-      questions: type === 1 ? [{
-        questionText: 'Nümunə sual: \\( x^2 - 4 = 0 \\)',
-        optionsJson: '["A) x = ±2","B) x = 0","C) x = 4","D) Kökü yoxdur"]',
-        correctOptionIndex: 0,
-        detailedSolution: '\\( x = \\pm2 \\)'
-      }] : null
+      questions: null
     });
     msgEl.innerHTML = `<span style="color:var(--accent-success);">✅ "${title}" uğurla dərc edildi!</span>`;
     document.getElementById('content-title').value = '';
@@ -492,31 +487,63 @@ async function renderStudentPortal(container, session) {
   }
 }
 
+function formatYouTubeEmbedUrl(url) {
+  if (!url) return '';
+  url = url.trim();
+  if (url.includes('youtube.com/embed/')) return url;
+
+  let videoId = '';
+  const matchWatch = url.match(/[?&]v=([^&]+)/);
+  if (matchWatch) {
+    videoId = matchWatch[1];
+  } else {
+    const matchShort = url.match(/youtu\.be\/([^?&]+)/);
+    if (matchShort) {
+      videoId = matchShort[1];
+    }
+  }
+
+  if (videoId) {
+    return `https://www.youtube.com/embed/${videoId}`;
+  }
+  return url;
+}
+
 function renderStudentCard(item) {
-  if (item.type === 'Exam') {
+  if (item.type === 'Exam' || item.type === '1') {
+    let examUrl = item.descriptionOrHtml || item.description || '#';
+    if (examUrl && !examUrl.startsWith('http://') && !examUrl.startsWith('https://') && examUrl !== '#') {
+      examUrl = 'https://' + examUrl;
+    }
+
     return `
       <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;">
           <div>
             <span class="badge badge-blue">Online Sınaq</span>
             <h3 style="margin-top:0.5rem;font-size:1.1rem;">${item.title}</h3>
-            <p style="color:var(--text-muted);font-size:0.85rem;margin-top:0.2rem;">⏱ ${item.timeLimitMinutes} dəqiqə</p>
+            <p style="color:var(--text-muted);font-size:0.85rem;margin-top:0.2rem;">⏱ Sınağa keçid etmək üçün düyməyə klikləyin</p>
           </div>
-          <button class="btn btn-primary" onclick="startExam(${JSON.stringify(item).replace(/"/g, '&quot;')})">Sınağa Başla ⏱</button>
+          <a href="${examUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="text-decoration:none;padding:0.75rem 1.5rem;font-size:0.95rem;">Sınağa Başla 🚀</a>
         </div>
       </div>`;
   }
-  if (item.type === 'YouTubeVideo') {
+
+  if (item.type === 'YouTubeVideo' || item.type === '2') {
+    const rawUrl = item.youTubeUrl || item.youtubeUrl || item.YouTubeUrl || '';
+    const embedUrl = formatYouTubeEmbedUrl(rawUrl);
+
     return `
       <div class="card">
         <span class="badge badge-amber">Dərs Videosu</span>
         <h3 style="margin-top:0.5rem;font-size:1.1rem;margin-bottom:1rem;">${item.title}</h3>
-        <div style="position:relative;padding-bottom:40%;height:0;overflow:hidden;border-radius:var(--radius-md);">
-          <iframe src="${item.youtubeUrl}" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0;" allowfullscreen></iframe>
+        <div style="position:relative;padding-bottom:56.25%;height:0;overflow:hidden;border-radius:var(--radius-md);background:#000;">
+          <iframe src="${embedUrl}" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0;" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
         </div>
       </div>`;
   }
-  if (item.type === 'DiscussionProblem') {
+
+  if (item.type === 'DiscussionProblem' || item.type === '3') {
     return `
       <div class="card">
         <span class="badge badge-green">Tartışmalı Sual</span>

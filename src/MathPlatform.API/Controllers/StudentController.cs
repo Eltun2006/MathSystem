@@ -35,12 +35,13 @@ namespace MathPlatform.API.Controllers
                 .Where(c => contentIds.Contains(c.Id))
                 .Include(c => c.Questions)
                 .Select(c => new {
-                    c.Id, c.Title,
+                    c.Id,
+                    c.Title,
                     type = c.Type.ToString(),
-                    c.YouTubeUrl,
-                    c.DescriptionOrHtml,
-                    c.SolutionHtml,
-                    c.TimeLimitMinutes,
+                    youTubeUrl = c.YouTubeUrl,
+                    descriptionOrHtml = c.DescriptionOrHtml,
+                    solutionHtml = c.SolutionHtml,
+                    timeLimitMinutes = c.TimeLimitMinutes,
                     questions = c.Questions.Select(q => new {
                         q.Id,
                         text = q.QuestionText,
