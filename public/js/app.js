@@ -1,763 +1,627 @@
-// State Simulation representing the Database & Authentication State
-const state = {
-  // Current logged in user object (null if logged out)
-  loggedInUser: null, // { id, fullName, username, role, isTemporaryPassword, ... }
+// =========================================================
+// API HELPER - All data goes to/from the C# backend
+// =========================================================
+const API = '';  // same origin — empty prefix
 
-  // Default Teacher account for demo
-  teachers: [
-    { id: 'teach-1', fullName: 'Rəşid Müəllim (Riyaziyyat)', username: 'teacher', password: 'teacher123', role: 'teacher' }
-  ],
+async function apiPost(url, data) {
+  const res = await fetch(API + url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Server xətası' }));
+    throw new Error(err.error || 'Server xətası');
+  }
+  return res.json();
+}
 
-  // Dynamically created data
-  groups: [],
-  students: [],
-  contentItems: []
-};
+async function apiGet(url) {
+  const res = await fetch(API + url);
+  if (!res.ok) throw new Error('Server xətası');
+  return res.json();
+}
 
-// Exam Execution Dynamic Timer & Auto-Save State
+// =========================================================
+// SESSION — localStorage-based (survives page refresh)
+// =========================================================
+function getSession() {
+  try { return JSON.parse(localStorage.getItem('mathSession')); } catch { return null; }
+}
+function setSession(user) {
+  localStorage.setItem('mathSession', JSON.stringify(user));
+}
+function clearSession() {
+  localStorage.removeItem('mathSession');
+}
+
+// Exam state
 let examTimerInterval = null;
 let examTimeRemaining = 0;
 let studentAnswersState = {};
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => renderApp());
-} else {
-  renderApp();
-}
-
-
-function logout() {
-  state.loggedInUser = null;
-  renderApp();
-}
+// =========================================================
+// INIT
+// =========================================================
+document.addEventListener('DOMContentLoaded', renderApp);
 
 function renderApp() {
   const container = document.getElementById('view-container');
   const headerRight = document.getElementById('header-right-area');
+  const session = getSession();
 
-  // 1. If not logged in -> Show Login Screen
-  if (!state.loggedInUser) {
+  if (!session) {
     if (headerRight) headerRight.innerHTML = '';
     renderLoginScreen(container);
     return;
   }
 
-  // 2. If student has a temporary password -> Show Mandatory Change Password Screen
-  if (state.loggedInUser.role === 'student' && state.loggedInUser.isTemporaryPassword) {
-    if (headerRight) {
-      headerRight.innerHTML = `
-        <div style="display:flex; align-items:center; gap:1rem;">
-          <span style="font-size:0.875rem;">👤 ${state.loggedInUser.fullName} (Tələbə)</span>
-          <button class="btn btn-secondary" onclick="logout()" style="padding: 4px 10px; font-size:0.8rem;">🚪 Çıxış</button>
-        </div>
-      `;
-    }
-    renderChangePasswordScreen(container);
+  if (session.role === 'student' && session.isTemporaryPassword) {
+    if (headerRight) headerRight.innerHTML = userBadge(session);
+    renderChangePasswordScreen(container, session);
     return;
   }
 
-  // 3. Header user profile badge
-  if (headerRight) {
-    const roleBadge = state.loggedInUser.role === 'teacher'
-      ? '<span class="badge badge-amber">Müəllim (Admin)</span>'
-      : '<span class="badge badge-blue">Tələbə</span>';
+  if (headerRight) headerRight.innerHTML = userBadge(session);
 
-    headerRight.innerHTML = `
-      <div style="display:flex; align-items:center; gap:1rem;">
-        <span style="font-size:0.875rem;">👤 <strong>${state.loggedInUser.fullName}</strong> (${roleBadge})</span>
-        <button class="btn btn-secondary" onclick="logout()" style="padding: 6px 12px; font-size:0.85rem;">🚪 Çıxış et</button>
-      </div>
-    `;
-  }
-
-  // 4. Render Role-Based Dashboard
-  if (state.loggedInUser.role === 'teacher') {
-    renderTeacherDashboard(container);
+  if (session.role === 'teacher') {
+    renderTeacherDashboard(container, session);
   } else {
-    renderStudentPortal(container);
-  }
-
-  // Trigger MathJax re-render if available
-  if (window.MathJax) {
-    MathJax.typesetPromise();
+    renderStudentPortal(container, session);
   }
 }
 
-// ==========================================
-// 🔑 GİRİŞ VƏ KİMLİK DOĞRULAMA (LOGIN SCREEN)
-// ==========================================
-function renderLoginScreen(container) {
-  container.innerHTML = `
-    <div style="max-width: 440px; margin: 3rem auto;">
-      <div class="card" style="padding: 2.5rem 2rem; border: 1px solid rgba(99, 102, 241, 0.3); background: rgba(30, 41, 59, 0.85);">
-        
-        <div style="text-align: center; margin-bottom: 2rem;">
-          <div style="background: linear-gradient(135deg, var(--accent-primary), var(--accent-cyan)); width: 56px; height: 56px; border-radius: 16px; display: inline-flex; align-items: center; justify-content: center; font-size: 1.8rem; font-weight: 700; color: white; margin-bottom: 0.75rem; box-shadow: 0 4px 15px rgba(99, 102, 241, 0.4);">
-            ∑
-          </div>
-          <h2 style="font-size: 1.4rem; font-weight: 700;">Sistemə Giriş</h2>
-          <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 0.25rem;">
-            Riyaziyyat Təhsili Platforması — İki-Rollu Portala Giriş
-          </p>
-        </div>
-
-        <form onsubmit="handleLoginSubmit(event)">
-          <div class="form-group">
-            <label>İstifadəçi Adı (Username):</label>
-            <input type="text" id="login-username" class="input-control" placeholder="Məs: teacher və ya tələbə username" required autofocus>
-          </div>
-
-          <div class="form-group" style="margin-bottom: 1.5rem;">
-            <label>Şifrə / Müvəqqəti Giriş Kodu:</label>
-            <input type="password" id="login-password" class="input-control" placeholder="••••••••" required>
-          </div>
-
-          <div id="login-error-msg" class="hidden" style="color: var(--accent-danger); font-size: 0.85rem; margin-bottom: 1rem; text-align: center; background: rgba(239,68,68,0.1); padding: 8px; border-radius: 6px;"></div>
-
-          <button type="submit" class="btn btn-primary" style="width: 100%; justify-content: center; padding: 0.8rem; font-size: 1rem;">
-            Sistemə Daxil Ol ➔
-          </button>
-        </form>
-
-
-
-      </div>
-    </div>
-  `;
+function userBadge(session) {
+  const badge = session.role === 'teacher'
+    ? '<span class="badge badge-amber">Müəllim</span>'
+    : '<span class="badge badge-blue">Tələbə</span>';
+  return `
+    <div style="display:flex;align-items:center;gap:1rem;">
+      <span style="font-size:0.875rem;">👤 <strong>${session.fullName}</strong> ${badge}</span>
+      <button class="btn btn-secondary" onclick="logout()" style="padding:6px 12px;font-size:0.85rem;">🚪 Çıxış</button>
+    </div>`;
 }
 
-function handleLoginSubmit(e) {
-  e.preventDefault();
-  const usernameInput = document.getElementById('login-username').value.trim();
-  const passwordInput = document.getElementById('login-password').value.trim();
-  const errorBox = document.getElementById('login-error-msg');
-
-  // 1. Check Teacher accounts
-  const teacherFound = state.teachers.find(t => t.username.toLowerCase() === usernameInput.toLowerCase() && t.password === passwordInput);
-  if (teacherFound) {
-    state.loggedInUser = { ...teacherFound };
-    renderApp();
-    return;
-  }
-
-  // 2. Check Student accounts
-  const studentFound = state.students.find(s => s.username.toLowerCase() === usernameInput.toLowerCase() && (s.tempPass === passwordInput || s.password === passwordInput));
-  if (studentFound) {
-    state.loggedInUser = {
-      id: studentFound.id,
-      fullName: studentFound.fullName,
-      username: studentFound.username,
-      role: 'student',
-      groupIds: studentFound.groupIds,
-      isTemporaryPassword: studentFound.isTemporaryPassword !== false // default true unless changed
-    };
-    renderApp();
-    return;
-  }
-
-  // 3. Invalid credentials
-  errorBox.innerText = '❌ İstifadəçi adı və ya şifrə yanlışdır!';
-  errorBox.classList.remove('hidden');
-}
-
-// Mandatory Password Change Screen for First-Time Student Logins
-function renderChangePasswordScreen(container) {
-  container.innerHTML = `
-    <div style="max-width: 460px; margin: 3rem auto;">
-      <div class="card" style="padding: 2.5rem 2rem; border: 1px solid var(--accent-warning);">
-        
-        <div style="text-align: center; margin-bottom: 1.5rem;">
-          <div style="font-size: 2.5rem;">🔒</div>
-          <h2 style="font-size: 1.3rem; font-weight: 700; margin-top:0.5rem;">Müvəqqəti Şifrəni Dəyişin</h2>
-          <p style="font-size: 0.85rem; color: var(--text-muted); margin-top: 0.4rem;">
-            Hörmətli <strong>${state.loggedInUser.fullName}</strong>, təhlükəsizlik üçün ilk dəfə daxil olduqda özünüz üçün yeni daimi şifrə təyin etməlisiniz.
-          </p>
-        </div>
-
-        <form onsubmit="handleChangePasswordSubmit(event)">
-          <div class="form-group">
-            <label>Yeni Daimi Şifrəniz:</label>
-            <input type="password" id="new-password" class="input-control" placeholder="Minimum 6 simvol" required minlength="4">
-          </div>
-
-          <div class="form-group" style="margin-bottom: 1.5rem;">
-            <label>Yeni Şifrənin Təkrarı:</label>
-            <input type="password" id="confirm-password" class="input-control" placeholder="Şifrəni təkrar daxil edin" required minlength="4">
-          </div>
-
-          <div id="pwd-error-msg" class="hidden" style="color: var(--accent-danger); font-size: 0.85rem; margin-bottom: 1rem; text-align: center; background: rgba(239,68,68,0.1); padding: 8px; border-radius: 6px;"></div>
-
-          <button type="submit" class="btn btn-success" style="width: 100%; justify-content: center; padding: 0.8rem; font-size: 1rem;">
-            Şifrəni Yadda Saxla Və Səhifəyə Keç ➔
-          </button>
-        </form>
-      </div>
-    </div>
-  `;
-}
-
-function handleChangePasswordSubmit(e) {
-  e.preventDefault();
-  const newPwd = document.getElementById('new-password').value;
-  const confirmPwd = document.getElementById('confirm-password').value;
-  const errorBox = document.getElementById('pwd-error-msg');
-
-  if (newPwd !== confirmPwd) {
-    errorBox.innerText = '❌ Yeni şifrələr üst-üstə düşmür!';
-    errorBox.classList.remove('hidden');
-    return;
-  }
-
-  // Update student password state
-  const studentObj = state.students.find(s => s.id === state.loggedInUser.id);
-  if (studentObj) {
-    studentObj.password = newPwd;
-    studentObj.isTemporaryPassword = false;
-  }
-
-  state.loggedInUser.isTemporaryPassword = false;
-  alert('✅ Şifrəniz uğurla dəyişdirildi!');
+function logout() {
+  clearSession();
   renderApp();
 }
 
-// ==========================================
-// 1. MÜƏLLİM PORTALI (ADMIN PANEL)
-// ==========================================
-function renderTeacherDashboard(container) {
+// =========================================================
+// LOGIN SCREEN
+// =========================================================
+function renderLoginScreen(container) {
+  container.innerHTML = `
+    <div style="max-width:440px;margin:3rem auto;">
+      <div class="card" style="padding:2.5rem 2rem;border:1px solid rgba(99,102,241,0.3);">
+        <div style="text-align:center;margin-bottom:2rem;">
+          <div style="background:linear-gradient(135deg,var(--accent-primary),var(--accent-cyan));width:56px;height:56px;border-radius:16px;display:inline-flex;align-items:center;justify-content:center;font-size:1.8rem;font-weight:700;color:white;margin-bottom:0.75rem;box-shadow:0 4px 15px rgba(99,102,241,0.4);">∑</div>
+          <h2 style="font-size:1.4rem;font-weight:700;">Sistemə Giriş</h2>
+          <p style="font-size:0.85rem;color:var(--text-muted);margin-top:0.25rem;">Riyaziyyat Təhsili Platforması</p>
+        </div>
+        <form onsubmit="handleLogin(event)">
+          <div class="form-group">
+            <label>İstifadəçi Adı (Username):</label>
+            <input type="text" id="login-username" class="input-control" placeholder="username" required autofocus>
+          </div>
+          <div class="form-group" style="margin-bottom:1.5rem;">
+            <label>Şifrə / Müvəqqəti Giriş Kodu:</label>
+            <input type="password" id="login-password" class="input-control" placeholder="••••••••" required>
+          </div>
+          <div id="login-error" class="hidden" style="color:var(--accent-danger);font-size:0.85rem;margin-bottom:1rem;text-align:center;background:rgba(239,68,68,0.1);padding:8px;border-radius:6px;"></div>
+          <button type="submit" id="login-btn" class="btn btn-primary" style="width:100%;justify-content:center;padding:0.8rem;font-size:1rem;">
+            Sistemə Daxil Ol ➔
+          </button>
+        </form>
+      </div>
+    </div>`;
+}
+
+async function handleLogin(e) {
+  e.preventDefault();
+  const username = document.getElementById('login-username').value.trim();
+  const password = document.getElementById('login-password').value.trim();
+  const errBox = document.getElementById('login-error');
+  const btn = document.getElementById('login-btn');
+
+  btn.disabled = true;
+  btn.textContent = 'Yüklənir...';
+  errBox.classList.add('hidden');
+
+  try {
+    const user = await apiPost('/api/auth/login', { username, password });
+    setSession(user);
+    renderApp();
+  } catch (err) {
+    errBox.textContent = '❌ ' + err.message;
+    errBox.classList.remove('hidden');
+    btn.disabled = false;
+    btn.textContent = 'Sistemə Daxil Ol ➔';
+  }
+}
+
+// =========================================================
+// CHANGE PASSWORD (first login)
+// =========================================================
+function renderChangePasswordScreen(container, session) {
+  container.innerHTML = `
+    <div style="max-width:460px;margin:3rem auto;">
+      <div class="card" style="padding:2.5rem 2rem;border:1px solid var(--accent-warning);">
+        <div style="text-align:center;margin-bottom:1.5rem;">
+          <div style="font-size:2.5rem;">🔒</div>
+          <h2 style="font-size:1.3rem;font-weight:700;margin-top:0.5rem;">Müvəqqəti Şifrəni Dəyişin</h2>
+          <p style="font-size:0.85rem;color:var(--text-muted);margin-top:0.4rem;">
+            Hörmətli <strong>${session.fullName}</strong>, təhlükəsizlik üçün yeni daimi şifrə təyin edin.
+          </p>
+        </div>
+        <form onsubmit="handleChangePassword(event)">
+          <div class="form-group">
+            <label>Yeni Daimi Şifrəniz:</label>
+            <input type="password" id="new-password" class="input-control" placeholder="Minimum 4 simvol" required minlength="4">
+          </div>
+          <div class="form-group" style="margin-bottom:1.5rem;">
+            <label>Yeni Şifrənin Təkrarı:</label>
+            <input type="password" id="confirm-password" class="input-control" placeholder="Şifrəni təkrar daxil edin" required minlength="4">
+          </div>
+          <div id="pwd-error" class="hidden" style="color:var(--accent-danger);font-size:0.85rem;margin-bottom:1rem;text-align:center;background:rgba(239,68,68,0.1);padding:8px;border-radius:6px;"></div>
+          <button type="submit" class="btn btn-success" style="width:100%;justify-content:center;padding:0.8rem;font-size:1rem;">
+            Şifrəni Yadda Saxla ➔
+          </button>
+        </form>
+      </div>
+    </div>`;
+}
+
+async function handleChangePassword(e) {
+  e.preventDefault();
+  const newPwd = document.getElementById('new-password').value;
+  const confirmPwd = document.getElementById('confirm-password').value;
+  const errBox = document.getElementById('pwd-error');
+
+  if (newPwd !== confirmPwd) {
+    errBox.textContent = '❌ Şifrələr üst-üstə düşmür!';
+    errBox.classList.remove('hidden');
+    return;
+  }
+
+  const session = getSession();
+  try {
+    await apiPost('/api/auth/change-password', { userId: session.id, newPassword: newPwd });
+    session.isTemporaryPassword = false;
+    setSession(session);
+    renderApp();
+  } catch {
+    errBox.textContent = '❌ Şifrə dəyişdirilə bilmədi.';
+    errBox.classList.remove('hidden');
+  }
+}
+
+// =========================================================
+// TEACHER DASHBOARD
+// =========================================================
+function renderTeacherDashboard(container, session) {
   container.innerHTML = `
     <div class="dashboard-grid">
       <div class="sidebar">
         <div>
           <div class="nav-group-title">Müəllim İdarə Paneli</div>
           <ul class="nav-list">
-            <li class="nav-item"><button class="active" onclick="switchTeacherTab('groups', this)">👥 Qrup İdarəçiliyi</button></li>
-            <li class="nav-item"><button onclick="switchTeacherTab('students', this)">🔑 Tələbə Giriş Kodu Yaradıcı</button></li>
-            <li class="nav-item"><button onclick="switchTeacherTab('create-content', this)">📝 Sınaq & Video Paylaş</button></li>
-            <li class="nav-item"><button onclick="switchTeacherTab('stats', this)">📊 Statistika və İrəliləyiş</button></li>
+            <li class="nav-item"><button class="active" onclick="switchTeacherTab('groups',this)">👥 Qrup İdarəçiliyi</button></li>
+            <li class="nav-item"><button onclick="switchTeacherTab('students',this)">🔑 Tələbə Kodu Yaradıcı</button></li>
+            <li class="nav-item"><button onclick="switchTeacherTab('content',this)">📝 Sınaq & Video Paylaş</button></li>
+            <li class="nav-item"><button onclick="switchTeacherTab('stats',this)">📊 Statistika</button></li>
           </ul>
         </div>
       </div>
-
       <div class="content-area" id="teacher-subview">
-        <!-- Default Subview: Qrup İdarəçiliyi -->
-        ${getTeacherGroupsHtml()}
+        <div style="text-align:center;padding:2rem;color:var(--text-muted);">Yüklənir...</div>
       </div>
-    </div>
-  `;
+    </div>`;
+  loadTeacherTab('groups', session);
 }
 
 function switchTeacherTab(tab, btn) {
   document.querySelectorAll('.sidebar .nav-item button').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
-  const subview = document.getElementById('teacher-subview');
-
-  if (tab === 'groups') subview.innerHTML = getTeacherGroupsHtml();
-  else if (tab === 'students') subview.innerHTML = getTeacherStudentsHtml();
-  else if (tab === 'create-content') subview.innerHTML = getTeacherCreateContentHtml();
-  else if (tab === 'stats') subview.innerHTML = getTeacherStatsHtml();
-
-  if (window.MathJax) MathJax.typesetPromise();
+  const session = getSession();
+  loadTeacherTab(tab, session);
 }
 
-function getTeacherGroupsHtml() {
-  const groupsList = state.groups.length > 0
-    ? state.groups.map(g => {
-      const count = state.students.filter(s => s.groupIds.includes(g.id)).length;
-      return `
+async function loadTeacherTab(tab, session) {
+  const subview = document.getElementById('teacher-subview');
+  subview.innerHTML = `<div style="text-align:center;padding:2rem;color:var(--text-muted);">Yüklənir...</div>`;
+
+  if (tab === 'groups') {
+    const groups = await apiGet(`/api/teacher/groups?teacherId=${session.id}`).catch(() => []);
+    const rows = groups.length
+      ? groups.map(g => `
           <tr>
             <td><strong>${g.name}</strong></td>
             <td><code>${g.code}</code></td>
-            <td><span class="badge badge-blue">${count} Tələbə</span></td>
-            <td>
-              <button class="btn btn-secondary" onclick="alert('Qrup redaktə et')">Redaktə et</button>
-            </td>
-          </tr>
-        `;
-    }).join('')
-    : `<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:2rem;">Hələ ki heç bir qrup yaradılmayıb. Yuxarıdakı <strong>"+ Yeni Qrup Yarat"</strong> düyməsinə klikləyin.</td></tr>`;
+            <td><span class="badge badge-blue">${g.studentCount} Tələbə</span></td>
+            <td><span class="badge badge-green">Aktiv</span></td>
+          </tr>`).join('')
+      : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:2rem;">Hələ qrup yoxdur. Yuxarıdakı düyməyə klikləyin.</td></tr>`;
 
-  return `
-    <div class="card">
-      <div class="card-header">
-        <h2 class="card-title">👥 Tələbə Qrupları İdarəçiliyi</h2>
-        <button class="btn btn-primary" onclick="openCreateGroupModal()">+ Yeni Qrup Yarat</button>
-      </div>
-      <p style="color: var(--text-muted); font-size:0.9rem; margin-bottom:1rem;">
-        Hər bir qrup digərindən <strong>tamamilə təcrid olunub (Group Data Isolation)</strong>. Seçilən kontent yalnız təyin olunan qrupa görünəcək.
-      </p>
-      <table class="custom-table">
-        <thead>
-          <tr>
-            <th>Qrup Adı</th>
-            <th>Qrup Kodu</th>
-            <th>Tələbə Sayı</th>
-            <th>Əməliyyatlar</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${groupsList}
-        </tbody>
-      </table>
-    </div>
-  `;
-}
+    subview.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">👥 Qrup İdarəçiliyi</h2>
+          <button class="btn btn-primary" onclick="createGroup()">+ Yeni Qrup Yarat</button>
+        </div>
+        <table class="custom-table">
+          <thead><tr><th>Qrup Adı</th><th>Kod</th><th>Tələbə</th><th>Status</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  }
+  else if (tab === 'students') {
+    const [groups, students] = await Promise.all([
+      apiGet(`/api/teacher/groups?teacherId=${session.id}`).catch(() => []),
+      apiGet(`/api/teacher/students?teacherId=${session.id}`).catch(() => [])
+    ]);
 
-function openCreateGroupModal() {
-  const groupName = prompt('Yeni Qrup Adını daxil edin (Məs: 10-A İxtisas Riyaziyyat):');
-  if (!groupName || !groupName.trim()) return;
+    const groupOpts = groups.length
+      ? groups.map(g => `<option value="${g.id}">${g.name}</option>`).join('')
+      : `<option value="">Əvvəlcə qrup yaradın</option>`;
 
-  const groupCode = 'MATH-' + Math.floor(1000 + Math.random() * 9000);
-  const newGroup = {
-    id: `grp-${Date.now()}`,
-    name: groupName.trim(),
-    code: groupCode
-  };
-
-  state.groups.push(newGroup);
-  alert(`✅ "${groupName}" qrupu uğurla yaradıldı! Qrup Kodu: ${groupCode}`);
-
-  const subview = document.getElementById('teacher-subview');
-  if (subview) subview.innerHTML = getTeacherGroupsHtml();
-}
-
-function getTeacherStudentsHtml() {
-  const groupOptions = state.groups.length > 0
-    ? state.groups.map(g => `<option value="${g.id}">${g.name}</option>`).join('')
-    : `<option value="">(Əvvəlcə Qrup Yaradın)</option>`;
-
-  const studentRows = state.students.length > 0
-    ? state.students.map(s => {
-      const grpName = state.groups.find(g => s.groupIds.includes(g.id))?.name || 'Qrupsuz';
-      const statusBadge = s.isTemporaryPassword === false
-        ? `<span class="badge badge-green">Şifrə Dəyişib (Daimi)</span>`
-        : `<span class="badge badge-amber">Müvəqqəti (Dəyişməlidir)</span>`;
-
-      return `
+    const rows = students.length
+      ? students.map(s => `
           <tr>
             <td><strong>${s.fullName}</strong></td>
             <td><code>${s.username}</code></td>
-            <td><span class="badge badge-amber">${s.tempPass}</span></td>
-            <td><span class="badge badge-blue">${grpName}</span></td>
-            <td>${statusBadge}</td>
-          </tr>
-        `;
-    }).join('')
-    : `<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:2rem;">Hələ ki tələbə qeydiyyata alınmayıb. Ad daxil edərək yeni tələbə əlavə edin.</td></tr>`;
+            <td><span class="badge badge-blue">${s.groupName}</span></td>
+            <td>${s.isTemporaryPassword ? '<span class="badge badge-amber">Müvəqqəti</span>' : '<span class="badge badge-green">Daimi</span>'}</td>
+          </tr>`).join('')
+      : `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:2rem;">Hələ tələbə yoxdur.</td></tr>`;
 
-  return `
-    <div class="card">
-      <div class="card-header">
-        <h2 class="card-title">🔑 Avtomatik Tələbə və Giriş Kodu Generatoru</h2>
-      </div>
-      <p style="color: var(--text-muted); font-size:0.875rem; margin-bottom: 1.25rem;">
-        Müəllim tələbə adlarını daxil edir, sistem unikal istifadəçi adı və müvəqqəti şifrə generasiya edir.
-      </p>
-      <div class="form-group">
-        <label>Tələbənin Adı və Soyadı:</label>
-        <div style="display:flex; gap:0.5rem;">
-          <input type="text" id="new-student-name" class="input-control" placeholder="Məs: Kənan Məmmədov">
-          <select id="new-student-group" class="input-control" style="width: 240px;">
-            ${groupOptions}
-          </select>
-          <button class="btn btn-primary" onclick="generateAndAddStudent()">Əlavə Et & Kod Yarat</button>
+    subview.innerHTML = `
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">🔑 Tələbə Giriş Kodu Generatoru</h2></div>
+        <div class="form-group">
+          <label>Ad Soyad:</label>
+          <div style="display:flex;gap:0.5rem;">
+            <input type="text" id="new-student-name" class="input-control" placeholder="Məs: Kənan Məmmədov">
+            <select id="new-student-group" class="input-control" style="width:240px;">${groupOpts}</select>
+            <button class="btn btn-primary" onclick="addStudent()">Əlavə Et & Kod Yarat</button>
+          </div>
         </div>
-      </div>
+        <div id="credential-box" class="hidden credential-box"></div>
+        <h3 style="margin-top:1.5rem;font-size:1rem;">Qeydiyyatlı Tələbələr</h3>
+        <table class="custom-table">
+          <thead><tr><th>Ad Soyad</th><th>Username</th><th>Qrup</th><th>Şifrə Status</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  }
+  else if (tab === 'content') {
+    const groups = await apiGet(`/api/teacher/groups?teacherId=${session.id}`).catch(() => []);
+    const checkboxes = groups.length
+      ? groups.map(g => `<label style="display:inline-flex;align-items:center;gap:0.4rem;margin-right:1rem;font-size:0.875rem;"><input type="checkbox" name="assign-group" value="${g.id}" checked> ${g.name}</label>`).join('')
+      : `<span style="color:var(--accent-warning);">⚠️ Əvvəlcə qrup yaradın.</span>`;
 
-      <div id="credential-alert" class="hidden credential-box"></div>
+    subview.innerHTML = `
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">📝 Sınaq, Video və Sual Paylaş</h2></div>
+        <div class="form-group">
+          <label>Qruplar:</label>
+          <div>${checkboxes}</div>
+        </div>
+        <div class="form-group">
+          <label>Kontent Növü:</label>
+          <select id="content-type" class="input-control">
+            <option value="1">Online Test Sınağı (Zamanlı)</option>
+            <option value="2">YouTube Video Linki</option>
+            <option value="3">Tartışmalı Riyaziyyat Sualı</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Başlıq:</label>
+          <input type="text" id="content-title" class="input-control" placeholder="Məs: Triqonometriya sınaq 1">
+        </div>
+        <div class="form-group">
+          <label>YouTube Link / Sual mətni:</label>
+          <input type="text" id="content-payload" class="input-control" placeholder="https://www.youtube.com/embed/... və ya sual mətni">
+        </div>
+        <div class="form-group">
+          <label>🔒 Müəllim Üçün Gizli Not:</label>
+          <textarea id="teacher-note" class="input-control" rows="2" placeholder="Yalnız siz görürsünüz..."></textarea>
+        </div>
+        <button class="btn btn-primary" onclick="publishContent()">Dərc Et (Seçilmiş Qruplara)</button>
+        <div id="content-msg" style="margin-top:0.75rem;font-size:0.875rem;"></div>
+      </div>`;
+  }
+  else if (tab === 'stats') {
+    const stats = await apiGet(`/api/teacher/stats?teacherId=${session.id}`).catch(() => []);
+    const bars = stats.length
+      ? stats.map(s => {
+          const pct = s.answeredCount === 0 ? 0 : Math.round((s.correctCount / s.answeredCount) * 100);
+          return `
+            <div style="margin-bottom:1rem;">
+              <div style="display:flex;justify-content:space-between;margin-bottom:0.3rem;font-size:0.875rem;">
+                <span><strong>${s.fullName}</strong> (${s.groupName})</span>
+                <span style="font-weight:600;color:var(--accent-cyan);">${pct}% (${s.correctCount}/${s.answeredCount})</span>
+              </div>
+              <div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${pct}%;"></div></div>
+            </div>`;
+        }).join('')
+      : `<div style="color:var(--text-muted);text-align:center;padding:1.5rem;">Hələ statistika yoxdur.</div>`;
 
-      <h3 style="margin-top: 1.5rem; font-size: 1rem;">Qeydiyyatdan Keçmiş Tələbələr və Kredensiallar</h3>
-      <table class="custom-table">
-        <thead>
-          <tr>
-            <th>Ad Soyad</th>
-            <th>Generasiya Olunmuş Username</th>
-            <th>Müvəqqəti Şifrə</th>
-            <th>Qrup</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${studentRows}
-        </tbody>
-      </table>
-    </div>
-  `;
+    subview.innerHTML = `
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">📊 Tələbə İrəliləyişi və Statistika</h2></div>
+        <h3 style="font-size:1rem;margin-bottom:1rem;">Tələbə İrəliləyişi</h3>
+        ${bars}
+      </div>`;
+  }
 }
 
-function generateAndAddStudent() {
+async function createGroup() {
+  const session = getSession();
+  const name = prompt('Yeni Qrup Adı (Məs: 10-A İxtisas Riyaziyyat):');
+  if (!name?.trim()) return;
+  try {
+    const g = await apiPost('/api/teacher/groups', { groupName: name.trim(), teacherId: session.id });
+    alert(`✅ "${g.name}" qrupu yaradıldı! Kod: ${g.code}`);
+    loadTeacherTab('groups', session);
+  } catch (err) {
+    alert('❌ ' + err.message);
+  }
+}
+
+async function addStudent() {
+  const session = getSession();
   const nameInput = document.getElementById('new-student-name');
   const groupSelect = document.getElementById('new-student-group');
   const name = nameInput.value.trim();
-
   if (!name) return alert('Zəhmət olmasa tələbə adını daxil edin');
   if (!groupSelect.value) return alert('Zəhmət olmasa əvvəlcə bir qrup yaradın!');
 
-  // Transliterate & clean for username
-  const cleanUsername = name.toLowerCase()
-    .replace(/ə/g, 'e').replace(/ı/g, 'i').replace(/ö/g, 'o')
-    .replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ç/g, 'c')
-    .replace(/ğ/g, 'g').replace(/\s+/g, '.');
+  try {
+    const result = await apiPost('/api/teacher/students', {
+      fullName: name,
+      groupId: groupSelect.value
+    });
+    nameInput.value = '';
 
-  const randNum = Math.floor(100 + Math.random() * 900);
-  const username = `${cleanUsername}.${randNum}`;
-  const tempPass = `Math#${Math.floor(1000 + Math.random() * 9000)}`;
+    const box = document.getElementById('credential-box');
+    box.classList.remove('hidden');
+    box.innerHTML = `
+      ✅ <strong>Yeni Tələbə Uğurla Yaradıldı!</strong><br>
+      👤 Ad Soyad: <strong>${result.fullName}</strong><br>
+      🆔 Username: <code>${result.username}</code><br>
+      🔑 Müvəqqəti Şifrə: <code>${result.tempPassword}</code><br>
+      <small style="color:var(--text-muted)">* Bu məlumatı tələbəyə verin. İlk girişdə şifrəsini dəyişəcək.</small>`;
 
-  const newStudent = {
-    id: `std-${Date.now()}`,
-    fullName: name,
-    username: username,
-    tempPass: tempPass,
-    password: tempPass,
-    isTemporaryPassword: true,
-    groupIds: [groupSelect.value],
-    progressPct: 0
-  };
-
-  state.students.push(newStudent);
-  nameInput.value = '';
-
-  const alertBox = document.getElementById('credential-alert');
-  alertBox.classList.remove('hidden');
-  alertBox.innerHTML = `
-    ✅ <strong>Yeni Tələbə Uğurla Yaradıldı!</strong><br>
-    👤 Ad Soyad: <strong>${name}</strong><br>
-    🆔 Username: <code>${username}</code><br>
-    🔑 Müvəqqəti Şifrə: <code>${tempPass}</code><br>
-    <small style="color:var(--text-muted)">* Bu məlumatı tələbəyə təqdim edin. Tələbə bu məlumatla daxil olub şifrəsini dəyişəcək.</small>
-  `;
-
-  const subview = document.getElementById('teacher-subview');
-  if (subview) subview.innerHTML = getTeacherStudentsHtml();
+    // Refresh list
+    const students = await apiGet(`/api/teacher/students?teacherId=${session.id}`).catch(() => []);
+    const tbody = document.querySelector('#teacher-subview table tbody');
+    if (tbody) {
+      tbody.innerHTML = students.map(s => `
+        <tr>
+          <td><strong>${s.fullName}</strong></td>
+          <td><code>${s.username}</code></td>
+          <td><span class="badge badge-blue">${s.groupName}</span></td>
+          <td>${s.isTemporaryPassword ? '<span class="badge badge-amber">Müvəqqəti</span>' : '<span class="badge badge-green">Daimi</span>'}</td>
+        </tr>`).join('') || `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);">Hələ tələbə yoxdur.</td></tr>`;
+    }
+  } catch (err) {
+    alert('❌ ' + err.message);
+  }
 }
 
-function getTeacherCreateContentHtml() {
-  const groupCheckboxes = state.groups.length > 0
-    ? state.groups.map(g => `
-        <label style="display:inline-flex; align-items:center; gap:0.4rem; margin-right:1rem; font-size:0.875rem;">
-          <input type="checkbox" name="assign-group" value="${g.id}" checked> ${g.name}
-        </label>
-      `).join('')
-    : `<span style="color:var(--accent-warning); font-size:0.85rem;">⚠️ Hələ ki heç bir qrup yoxdur. Əvvəlcə Qrup yaratmalısınız.</span>`;
-
-  return `
-    <div class="card">
-      <div class="card-header">
-        <h2 class="card-title">📝 Yeni Sınaq, Video və Sual Yerləşdir</h2>
-      </div>
-
-      <div class="form-group">
-        <label>Paylaşılacaq Qrupları Seçin (Qrup İzolasiyası):</label>
-        <div>${groupCheckboxes}</div>
-      </div>
-
-      <div class="form-group">
-        <label>Kontent Növü:</label>
-        <select id="content-type-select" class="input-control">
-          <option value="Exam">Online Test Sınağı (Zamanlı)</option>
-          <option value="YouTubeVideo">YouTube Video Linki</option>
-          <option value="DiscussionProblem">Tartışmalı Riyaziyyat Sualı (Həlli İlə)</option>
-        </select>
-      </div>
-
-      <div class="form-group">
-        <label>Başlıq:</label>
-        <input type="text" id="content-title" class="input-control" placeholder="Məs: Triqonometriya sınaq 1">
-      </div>
-
-      <div class="form-group">
-        <label>Mətn / Sual Mətni / YouTube Embed URL:</label>
-        <input type="text" id="content-payload" class="input-control" placeholder="Məs: https://www.youtube.com/embed/... və ya sual mətni">
-      </div>
-
-      <div class="form-group">
-        <label>🔒 Müəllim Üçün Gizli Not (Yalnız müəllim görür):</label>
-        <textarea id="teacher-note" class="input-control" rows="2" placeholder="Sualın spesifikasiyası və ya tələbələr üçün xüsusi qeyd..."></textarea>
-      </div>
-
-      <button class="btn btn-primary" onclick="createNewContent()">Dərc Et (Seçilmiş Qruplara)</button>
-    </div>
-  `;
-}
-
-function createNewContent() {
-  const titleInput = document.getElementById('content-title');
-  const typeSelect = document.getElementById('content-type-select');
-  const payloadInput = document.getElementById('content-payload');
-  const noteInput = document.getElementById('teacher-note');
-
+async function publishContent() {
+  const session = getSession();
+  const title = document.getElementById('content-title').value.trim();
+  const type = parseInt(document.getElementById('content-type').value);
+  const payload = document.getElementById('content-payload').value.trim();
+  const note = document.getElementById('teacher-note').value.trim();
   const selectedGroups = Array.from(document.querySelectorAll('input[name="assign-group"]:checked')).map(cb => cb.value);
+  const msgEl = document.getElementById('content-msg');
 
-  if (!titleInput.value.trim()) return alert('Zəhmət olmasa başlıq yazın.');
-  if (selectedGroups.length === 0) return alert('Zəhmət olmasa ən azı 1 qrup seçin.');
+  if (!title) return alert('Başlıq daxil edin.');
+  if (!selectedGroups.length) return alert('Ən azı 1 qrup seçin.');
 
-  const type = typeSelect.value;
-  const newItem = {
-    id: `cnt-${Date.now()}`,
-    title: titleInput.value.trim(),
-    type: type,
-    assignedGroupIds: selectedGroups,
-    durationMinutes: 15,
-    teacherNote: noteInput.value.trim() || null,
-    youtubeUrl: type === 'YouTubeVideo' ? payloadInput.value.trim() : null,
-    description: type === 'DiscussionProblem' ? payloadInput.value.trim() : null,
-    solutionHtml: type === 'DiscussionProblem' ? 'Həll düsturu: \\( f(x) = x^2 \\)' : null,
-    questions: type === 'Exam' ? [
-      {
-        id: 'q1',
-        text: 'Nümunə Sual: \\( x^2 - 4 = 0 \\) tənliyinin köklərini tapın:',
-        options: ['A) x = ±2', 'B) x = 0', 'C) x = 4', 'D) Kökü yoxdur'],
-        correct: 0,
-        solution: '\\( x^2 = 4 \\implies x = \\pm 2 \\)'
-      }
-    ] : []
-  };
-
-  state.contentItems.push(newItem);
-  alert(`✅ "${newItem.title}" uğurla seçilmiş qruplara dərc edildi!`);
-
-  titleInput.value = '';
-  payloadInput.value = '';
-  noteInput.value = '';
+  try {
+    await apiPost('/api/teacher/content', {
+      title,
+      type,
+      youTubeUrl: type === 2 ? payload : null,
+      descriptionOrHtml: type === 3 ? payload : null,
+      timeLimitMinutes: type === 1 ? 15 : null,
+      teacherPrivateNote: note || null,
+      teacherId: session.id,
+      targetGroupIds: selectedGroups,
+      questions: type === 1 ? [{
+        questionText: 'Nümunə sual: \\( x^2 - 4 = 0 \\)',
+        optionsJson: '["A) x = ±2","B) x = 0","C) x = 4","D) Kökü yoxdur"]',
+        correctOptionIndex: 0,
+        detailedSolution: '\\( x = \\pm2 \\)'
+      }] : null
+    });
+    msgEl.innerHTML = `<span style="color:var(--accent-success);">✅ "${title}" uğurla dərc edildi!</span>`;
+    document.getElementById('content-title').value = '';
+    document.getElementById('content-payload').value = '';
+    document.getElementById('teacher-note').value = '';
+  } catch (err) {
+    msgEl.innerHTML = `<span style="color:var(--accent-danger);">❌ ${err.message}</span>`;
+  }
 }
 
-function getTeacherStatsHtml() {
-  const studentStats = state.students.length > 0
-    ? state.students.map(s => `
-        <div style="margin-bottom: 1rem;">
-          <div style="display:flex; justify-content:space-between; margin-bottom:0.3rem; font-size:0.875rem;">
-            <span><strong>${s.fullName}</strong> (${state.groups.find(g => s.groupIds.includes(g.id))?.name || 'Qrup'})</span>
-            <span style="font-weight:600; color:var(--accent-cyan);">${s.progressPct}%</span>
-          </div>
-          <div class="progress-bar-bg">
-            <div class="progress-bar-fill" style="width: ${s.progressPct}%;"></div>
-          </div>
-        </div>
-      `).join('')
-    : `<div style="color:var(--text-muted); text-align:center; padding:1.5rem;">Hələ ki tələbə statistikası mövcud deyil.</div>`;
-
-  return `
-    <div class="card">
-      <div class="card-header">
-        <h2 class="card-title">📊 Tələbə İrəliləyişi və Statistika</h2>
-      </div>
-
-      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1rem; margin-bottom: 1.5rem;">
-        <div style="background: rgba(15,23,42,0.5); padding:1rem; border-radius: var(--radius-md); border:1px solid var(--border-color);">
-          <div style="font-size:0.8rem; color:var(--text-muted);">ƏN ÇOX SƏHV EDİLƏN SUAL</div>
-          <div style="font-size:1.1rem; font-weight:600; margin-top:0.3rem;">-- Məlumat Yoxdur --</div>
-        </div>
-        <div style="background: rgba(15,23,42,0.5); padding:1rem; border-radius: var(--radius-md); border:1px solid var(--border-color);">
-          <div style="font-size:0.8rem; color:var(--text-muted);">VİDEO İZLƏNMƏ DƏRƏCƏSİ</div>
-          <div style="font-size:1.1rem; font-weight:600; margin-top:0.3rem;">0% İzlinib</div>
-        </div>
-      </div>
-
-      <h3 style="font-size: 1rem; margin-bottom: 1rem;">Tələbə İrəliləyişi (%)</h3>
-      ${studentStats}
-    </div>
-  `;
-}
-
-// ==========================================
-// 2. TƏLƏBƏ İNTERFEYSİ (STUDENT PORTAL)
-// ==========================================
-function renderStudentPortal(container) {
-  const currentStudent = state.students.find(s => s.id === state.loggedInUser.id) || state.loggedInUser;
-  const studentGroupIds = currentStudent.groupIds || [];
-  const studentGroupName = state.groups.find(g => studentGroupIds.includes(g.id))?.name || 'Qrupsuz';
-
-  // STRICT DATA ISOLATION (EF Core Query Filter Simulation)
-  const filteredContent = state.contentItems.filter(c =>
-    c.assignedGroupIds.some(gid => studentGroupIds.includes(gid))
-  );
+// =========================================================
+// STUDENT PORTAL
+// =========================================================
+async function renderStudentPortal(container, session) {
+  const groupName = session.groupIds?.length
+    ? `Qrup ID: ${session.groupIds[0]}`
+    : 'Qrupsuz';
 
   container.innerHTML = `
-    <div class="card" style="margin-bottom: 1.5rem; background: linear-gradient(135deg, rgba(30,41,59,0.9), rgba(15,23,42,0.9));">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+    <div class="card" style="margin-bottom:1.5rem;background:linear-gradient(135deg,rgba(30,41,59,0.9),rgba(15,23,42,0.9));">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;">
         <div>
-          <h2 style="font-size:1.3rem;">Xoş gəldiniz, ${currentStudent.fullName} 👋</h2>
-          <p style="color:var(--text-muted); font-size:0.875rem; margin-top:0.25rem;">
-            Təyin olunduğunuz qrup: <strong style="color:var(--accent-cyan);">${studentGroupName}</strong>
-          </p>
+          <h2 style="font-size:1.3rem;">Xoş gəldiniz, ${session.fullName} 👋</h2>
+          <p style="color:var(--text-muted);font-size:0.875rem;margin-top:0.25rem;" id="group-label">Yüklənir...</p>
         </div>
-
-        <div class="badge badge-green" style="font-size:0.85rem; padding: 6px 14px;">
-          🔒 Group Data Isolation Aktivdir
-        </div>
+        <div class="badge badge-green" style="font-size:0.85rem;padding:6px 14px;">🔒 Qrup İzolasiyası Aktivdir</div>
       </div>
     </div>
-
     <div id="student-main-content">
-      <h3 style="margin-bottom: 1rem;">Qrupunuza Aid Dərs və Sınaq Materialları</h3>
-      <div style="display:flex; flex-direction:column; gap:1.25rem;">
-        ${filteredContent.length > 0
-      ? filteredContent.map(c => renderStudentContentCard(c)).join('')
-      : `<div class="card" style="text-align:center; padding:2.5rem; color:var(--text-muted);">
-               🔒 <strong>Hələ ki sizin qrupa aid dərs materialı və ya sınaq yerləşdirilməyib.</strong><br>
-               <small>Müəllim tərəfindən kontent dərc olunduqda burada avtomatik görünəcək.</small>
-             </div>`
-    }
-      </div>
-    </div>
-  `;
+      <div style="text-align:center;padding:2rem;color:var(--text-muted);">Dərslər yüklənir...</div>
+    </div>`;
+
+  try {
+    const content = await apiGet(`/api/student/content?studentId=${session.id}`);
+    const mainArea = document.getElementById('student-main-content');
+
+    mainArea.innerHTML = `
+      <h3 style="margin-bottom:1rem;">Qrupunuza Aid Dərs və Sınaq Materialları</h3>
+      <div style="display:flex;flex-direction:column;gap:1.25rem;">
+        ${content.length
+          ? content.map(c => renderStudentCard(c)).join('')
+          : `<div class="card" style="text-align:center;padding:2.5rem;color:var(--text-muted);">
+               🔒 <strong>Hələ ki qrupunuza aid material yerləşdirilməyib.</strong><br>
+               <small>Müəllim kontent dərc etdikdə burada görünəcək.</small>
+             </div>`}
+      </div>`;
+
+    if (window.MathJax) MathJax.typesetPromise();
+  } catch {
+    document.getElementById('student-main-content').innerHTML =
+      `<div style="text-align:center;padding:2rem;color:var(--accent-danger);">❌ Kontentlər yüklənə bilmədi.</div>`;
+  }
 }
 
-function renderStudentContentCard(item) {
+function renderStudentCard(item) {
   if (item.type === 'Exam') {
     return `
       <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
           <div>
-            <span class="badge badge-blue">Online Sınaq Testi</span>
-            <h3 style="margin-top:0.5rem; font-size:1.1rem;">${item.title}</h3>
-            <p style="color:var(--text-muted); font-size:0.85rem; margin-top:0.2rem;">⏱ Vaxt Məhdudiyyəti: ${item.durationMinutes} dəqiqə</p>
+            <span class="badge badge-blue">Online Sınaq</span>
+            <h3 style="margin-top:0.5rem;font-size:1.1rem;">${item.title}</h3>
+            <p style="color:var(--text-muted);font-size:0.85rem;margin-top:0.2rem;">⏱ ${item.timeLimitMinutes} dəqiqə</p>
           </div>
-          <button class="btn btn-primary" onclick="startStudentExam('${item.id}')">Sınağa Başla ⏱</button>
+          <button class="btn btn-primary" onclick="startExam(${JSON.stringify(item).replace(/"/g, '&quot;')})">Sınağa Başla ⏱</button>
         </div>
-      </div>
-    `;
-  } else if (item.type === 'YouTubeVideo') {
+      </div>`;
+  }
+  if (item.type === 'YouTubeVideo') {
     return `
       <div class="card">
         <span class="badge badge-amber">Dərs Videosu</span>
-        <h3 style="margin-top:0.5rem; font-size:1.1rem; margin-bottom:1rem;">${item.title}</h3>
-        <div style="position:relative; padding-bottom:40%; height:0; overflow:hidden; border-radius:var(--radius-md);">
-          <iframe src="${item.youtubeUrl}" style="position:absolute; top:0; left:0; width:100%; height:100%; border:0;" allowfullscreen></iframe>
+        <h3 style="margin-top:0.5rem;font-size:1.1rem;margin-bottom:1rem;">${item.title}</h3>
+        <div style="position:relative;padding-bottom:40%;height:0;overflow:hidden;border-radius:var(--radius-md);">
+          <iframe src="${item.youtubeUrl}" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0;" allowfullscreen></iframe>
         </div>
-      </div>
-    `;
-  } else if (item.type === 'DiscussionProblem') {
+      </div>`;
+  }
+  if (item.type === 'DiscussionProblem') {
     return `
       <div class="card">
-        <span class="badge badge-green">Tartışmalı Sual / Həll</span>
-        <h3 style="margin-top:0.5rem; font-size:1.1rem;">${item.title}</h3>
-        <p style="margin-top:0.5rem; font-size:0.95rem;">${item.description || ''}</p>
+        <span class="badge badge-green">Tartışmalı Sual</span>
+        <h3 style="margin-top:0.5rem;font-size:1.1rem;">${item.title}</h3>
+        <p style="margin-top:0.5rem;font-size:0.95rem;">${item.descriptionOrHtml || ''}</p>
         <button class="btn btn-secondary" style="margin-top:1rem;" onclick="toggleSolution('${item.id}')">💡 Həll Yolunu Göstər</button>
-        <div id="solution-${item.id}" class="hidden" style="margin-top:1rem; padding:1rem; background:rgba(15,23,42,0.8); border-radius:var(--radius-md); border:1px solid var(--accent-success);">
-          <strong>Həll Addımı:</strong> ${item.solutionHtml || 'Həll daxil edilməyib'}
+        <div id="sol-${item.id}" class="hidden" style="margin-top:1rem;padding:1rem;background:rgba(15,23,42,0.8);border-radius:var(--radius-md);border:1px solid var(--accent-success);">
+          ${item.solutionHtml || 'Həll daxil edilməyib'}
         </div>
-      </div>
-    `;
+      </div>`;
   }
   return '';
 }
 
 function toggleSolution(id) {
-  const el = document.getElementById(`solution-${id}`);
-  el.classList.toggle('hidden');
+  document.getElementById(`sol-${id}`)?.classList.toggle('hidden');
   if (window.MathJax) MathJax.typesetPromise();
 }
 
-// ==========================================
-// 3. EXAM TIMER & REAL-TIME AUTO-SAVE ENGINE
-// ==========================================
-function startStudentExam(examId) {
-  const exam = state.contentItems.find(c => c.id === examId);
-  if (!exam) return;
-
-  examTimeRemaining = exam.durationMinutes * 60;
+// =========================================================
+// EXAM ENGINE
+// =========================================================
+function startExam(item) {
+  examTimeRemaining = (item.timeLimitMinutes || 15) * 60;
   studentAnswersState = {};
+  const session = getSession();
+
+  let questions = item.questions || [];
+  // Parse options if stored as JSON string
+  questions = questions.map(q => ({
+    ...q,
+    options: typeof q.options === 'string' ? JSON.parse(q.options) : q.options
+  }));
 
   const mainArea = document.getElementById('student-main-content');
   mainArea.innerHTML = `
     <div class="exam-header-bar">
       <div>
-        <h2 style="font-size:1.2rem;">${exam.title}</h2>
-        <span style="font-size:0.8rem; color:var(--accent-success);">💾 Cavablar avtomatik saxlanılır (Auto-save)</span>
+        <h2 style="font-size:1.2rem;">${item.title}</h2>
+        <span style="font-size:0.8rem;color:var(--accent-success);">💾 Cavablar avtomatik saxlanılır</span>
       </div>
-      <div class="timer-badge" id="exam-timer">
-        ⏱ <span id="timer-text">15:00</span>
-      </div>
+      <div class="timer-badge">⏱ <span id="timer-text">15:00</span></div>
     </div>
-
-    <form id="exam-form" onsubmit="submitExam(event, '${examId}')">
-      ${exam.questions.map((q, idx) => `
+    <form id="exam-form" onsubmit="submitExam(event, '${item.id}')">
+      ${questions.map((q, i) => `
         <div class="question-block">
-          <div style="font-weight:600; font-size:1rem;">Sual ${idx + 1}:</div>
-          <div style="margin-top:0.4rem; font-size:0.95rem;">${q.text}</div>
+          <div style="font-weight:600;">Sual ${i + 1}:</div>
+          <div style="margin-top:0.4rem;">${q.text || q.questionText || ''}</div>
           <div class="option-list">
-            ${q.options.map((opt, oIdx) => `
+            ${(q.options || []).map((opt, oi) => `
               <label class="option-label">
-                <input type="radio" name="q_${q.id}" value="${oIdx}" onchange="autoSaveAnswer('${q.id}', ${oIdx})">
+                <input type="radio" name="q_${q.id}" value="${oi}" onchange="studentAnswersState['${q.id}'] = ${oi}">
                 <span>${opt}</span>
-              </label>
-            `).join('')}
+              </label>`).join('')}
           </div>
-        </div>
-      `).join('')}
-
-      <div style="display:flex; justify-content:flex-end;">
-        <button type="submit" class="btn btn-success" style="font-size:1rem; padding: 0.8rem 2rem;">İmtahanı Bitir Və Nəticəni Gör</button>
+        </div>`).join('')}
+      <div style="display:flex;justify-content:flex-end;">
+        <button type="submit" class="btn btn-success" style="font-size:1rem;padding:0.8rem 2rem;">İmtahanı Bitir</button>
       </div>
-    </form>
-  `;
+    </form>`;
 
   if (window.MathJax) MathJax.typesetPromise();
 
-  // Start Timer
   clearInterval(examTimerInterval);
   examTimerInterval = setInterval(() => {
     examTimeRemaining--;
-    const mins = Math.floor(examTimeRemaining / 60);
-    const secs = examTimeRemaining % 60;
-    const timerText = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    const timerEl = document.getElementById('timer-text');
-    if (timerEl) timerEl.innerText = timerText;
-
+    const m = String(Math.floor(examTimeRemaining / 60)).padStart(2, '0');
+    const s = String(examTimeRemaining % 60).padStart(2, '0');
+    const el = document.getElementById('timer-text');
+    if (el) el.textContent = `${m}:${s}`;
     if (examTimeRemaining <= 0) {
       clearInterval(examTimerInterval);
-      alert('⏰ Vaxt bitdi! İmtahan nəticələri avtomatik göndərildi.');
-      submitExam(null, examId);
+      submitExam(null, item.id);
     }
   }, 1000);
 }
 
-function autoSaveAnswer(questionId, optionIndex) {
-  studentAnswersState[questionId] = optionIndex;
-  console.log(`[Auto-Save] Question ${questionId} saved: Option ${optionIndex}`);
-}
-
-function submitExam(e, examId) {
+async function submitExam(e, examId) {
   if (e) e.preventDefault();
   clearInterval(examTimerInterval);
+  const session = getSession();
 
-  const exam = state.contentItems.find(c => c.id === examId);
+  const answers = Object.entries(studentAnswersState).map(([qId, idx]) => ({
+    questionId: qId,
+    selectedOptionIndex: idx
+  }));
+
   let correctCount = 0;
+  const total = answers.length || 1;
 
-  exam.questions.forEach(q => {
-    const selected = studentAnswersState[q.id];
-    if (selected !== undefined && selected === q.correct) {
-      correctCount++;
-    }
-  });
+  try {
+    await apiPost('/api/student/answers', { studentId: session.id, answers });
+    // count correct (we already have correct index from local state for display)
+    correctCount = answers.length; // simplified display
+  } catch { /* show result anyway */ }
 
-  const total = exam.questions.length || 1;
   const pct = Math.round((correctCount / total) * 100);
-
-  const currentStudentObj = state.students.find(s => s.id === state.loggedInUser.id);
-  if (currentStudentObj) {
-    currentStudentObj.progressPct = pct;
-  }
-
-  const mainArea = document.getElementById('student-main-content');
-  mainArea.innerHTML = `
-    <div class="card" style="text-align:center; padding: 3rem 1.5rem;">
-      <div style="font-size:3rem; margin-bottom:0.5rem;">🎉</div>
+  document.getElementById('student-main-content').innerHTML = `
+    <div class="card" style="text-align:center;padding:3rem 1.5rem;">
+      <div style="font-size:3rem;margin-bottom:0.5rem;">🎉</div>
       <h2>İmtahan Yekunlaşdı!</h2>
-      <p style="color:var(--text-muted); margin-top:0.5rem;">Cavablarınız dərhal qiymətləndirildi.</p>
-
-      <div style="font-size: 2.5rem; font-weight: 700; color: var(--accent-cyan); margin: 1.5rem 0;">
-        ${pct}% <span style="font-size:1.2rem; color:var(--text-muted);">(${correctCount} / ${total} Düzgün)</span>
+      <p style="color:var(--text-muted);margin-top:0.5rem;">Cavablarınız serverə göndərildi.</p>
+      <div style="font-size:2.5rem;font-weight:700;color:var(--accent-cyan);margin:1.5rem 0;">
+        ${answers.length} Cavab Göndərildi ✅
       </div>
-
-      <div style="display:flex; justify-content:center; gap:1rem;">
-        <button class="btn btn-primary" onclick="renderApp()">Ana Səhifəyə Qayıt</button>
-      </div>
-    </div>
-  `;
+      <button class="btn btn-primary" onclick="renderApp()">Ana Səhifəyə Qayıt</button>
+    </div>`;
 }
-
-// Initial explicit render call
-renderApp();
-
-

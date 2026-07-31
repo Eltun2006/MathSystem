@@ -142,3 +142,11 @@ C:\Users\MathSystem\bin\Debug\net9.0\runtimes\win-arm64\native\e_sqlite3.dll
 C:\Users\MathSystem\bin\Debug\net9.0\runtimes\win-x64\native\e_sqlite3.dll
 C:\Users\MathSystem\bin\Debug\net9.0\runtimes\win-x86\native\e_sqlite3.dll
 C:\Users\MathSystem\obj\Debug\net9.0\MathPlatform.sourcelink.json
+C:\Users\MathSystem\bin\Debug\net9.0\publish_test\web.config
+C:\Users\MathSystem\bin\Debug\net9.0\publish_test\appsettings.json
+C:\Users\MathSystem\bin\Debug\net9.0\publish_test\MathPlatform.deps.json
+C:\Users\MathSystem\bin\Debug\net9.0\publish_test\MathPlatform.runtimeconfig.json
+C:\Users\MathSystem\bin\Debug\net9.0\publish_test\MathPlatform.staticwebassets.endpoints.json
+C:\Users\MathSystem\bin\Debug\net9.0\public\css\style.css
+C:\Users\MathSystem\bin\Debug\net9.0\public\index.html
+C:\Users\MathSystem\bin\Debug\net9.0\public\js\app.js
