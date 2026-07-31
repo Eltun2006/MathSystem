@@ -119,16 +119,7 @@ function renderLoginScreen(container) {
           </button>
         </form>
 
-        <!-- Test Credential Helper Box -->
-        <div style="margin-top: 2rem; padding: 1rem; background: rgba(15, 23, 42, 0.6); border-radius: var(--radius-md); border: 1px dashed var(--border-color); font-size: 0.8rem;">
-          <div style="font-weight: 600; color: var(--accent-cyan); margin-bottom: 0.4rem;">🔑 Müəllim Test Giriş Məlumatları:</div>
-          <div>👤 Username: <code>teacher</code></div>
-          <div>🔑 Şifrə: <code>teacher123</code></div>
-          <hr style="border: 0; border-top: 1px solid var(--border-color); margin: 0.6rem 0;">
-          <div style="color: var(--text-muted);">
-            * <strong>Tələbələr üçün:</strong> Müəllim panelində tələbə yaradıldıqdan sonra həmin <code>username</code> və <code>müvəqqəti şifrə</code> ilə daxil olunacaq.
-          </div>
-        </div>
+
 
       </div>
     </div>
