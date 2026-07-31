@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,6 +12,10 @@ using MathPlatform.Infrastructure.Services;
 using MathPlatform.Core.Entities;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Dynamically bind to the PORT environment variable supplied by Render / Cloud Hosts
+var port = Environment.GetEnvironmentVariable("PORT") ?? "8080";
+builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 
 // Add Controllers & Swagger
 builder.Services.AddControllers();
@@ -31,7 +36,6 @@ if (!string.IsNullOrEmpty(databaseUrl))
 else
 {
     var pgConn = builder.Configuration.GetConnectionString("DefaultConnection");
-    // Check if local PostgreSQL is specified or fallback to local SQLite for zero-config persistence
     var usePg = Environment.GetEnvironmentVariable("USE_POSTGRES") == "true";
     
     if (usePg && !string.IsNullOrEmpty(pgConn))
@@ -41,7 +45,7 @@ else
     }
     else
     {
-        // Persistent SQLite for local testing without needing local Postgres daemon
+        // Persistent SQLite for local testing
         var sqliteConn = builder.Configuration.GetConnectionString("SqliteConnection") ?? "Data Source=mathplatform.db";
         builder.Services.AddDbContext<AppDbContext>(options =>
             options.UseSqlite(sqliteConn));
