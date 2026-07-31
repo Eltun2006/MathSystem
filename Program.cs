@@ -1,0 +1,125 @@
+using System;
+using System.IO;
+using System.Linq;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using MathPlatform.Infrastructure.Data;
+using MathPlatform.Infrastructure.Services;
+using MathPlatform.Core.Entities;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Add Controllers & Swagger
+builder.Services.AddControllers();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
+// Get Connection Strings / Environment Variables for Cloud Deployment
+var databaseUrl = Environment.GetEnvironmentVariable("DATABASE_URL");
+string connectionString;
+
+if (!string.IsNullOrEmpty(databaseUrl))
+{
+    // Parse Heroku/Render/Railway "postgres://user:pass@host:port/dbname" format
+    connectionString = ParseDatabaseUrl(databaseUrl);
+    builder.Services.AddDbContext<AppDbContext>(options =>
+        options.UseNpgsql(connectionString));
+}
+else
+{
+    var pgConn = builder.Configuration.GetConnectionString("DefaultConnection");
+    // Check if local PostgreSQL is specified or fallback to local SQLite for zero-config persistence
+    var usePg = Environment.GetEnvironmentVariable("USE_POSTGRES") == "true";
+    
+    if (usePg && !string.IsNullOrEmpty(pgConn))
+    {
+        builder.Services.AddDbContext<AppDbContext>(options =>
+            options.UseNpgsql(pgConn));
+    }
+    else
+    {
+        // Persistent SQLite for local testing without needing local Postgres daemon
+        var sqliteConn = builder.Configuration.GetConnectionString("SqliteConnection") ?? "Data Source=mathplatform.db";
+        builder.Services.AddDbContext<AppDbContext>(options =>
+            options.UseSqlite(sqliteConn));
+    }
+}
+
+// Scoped CurrentUserService & Services
+builder.Services.AddScoped<ICurrentUserService, MockCurrentUserService>();
+builder.Services.AddSingleton<CredentialGeneratorService>();
+
+var app = builder.Build();
+
+// Ensure Database & Tables are created and seed default Teacher user
+using (var scope = app.Services.CreateScope())
+{
+    var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    dbContext.Database.EnsureCreated();
+
+    // Seed default teacher if no teacher exists
+    if (!dbContext.Users.Any(u => u.Role == UserRole.Teacher))
+    {
+        dbContext.Users.Add(new User
+        {
+            FullName = "Rəşid Müəllim (Riyaziyyat)",
+            Username = "teacher",
+            PasswordHash = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("teacher123")),
+            IsTemporaryPassword = false,
+            Role = UserRole.Teacher
+        });
+        dbContext.SaveChanges();
+    }
+}
+
+// Enable Swagger UI
+app.UseSwagger();
+app.UseSwaggerUI(c =>
+{
+    c.SwaggerEndpoint("/swagger/v1/swagger.json", "MathPlatform API v1");
+});
+
+// Serve static files from /public for production frontend deployment
+var publicPath = Path.Combine(builder.Environment.ContentRootPath, "public");
+if (Directory.Exists(publicPath))
+{
+    app.UseDefaultFiles(new DefaultFilesOptions
+    {
+        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(publicPath),
+        RequestPath = ""
+    });
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(publicPath),
+        RequestPath = ""
+    });
+}
+
+app.UseAuthorization();
+app.MapControllers();
+
+app.Run();
+
+// Helper method to convert "postgres://user:password@host:port/database" to Npgsql connection string
+static string ParseDatabaseUrl(string uriString)
+{
+    var uri = new Uri(uriString);
+    var userInfo = uri.UserInfo.Split(':');
+    var user = userInfo[0];
+    var password = userInfo.Length > 1 ? userInfo[1] : "";
+    var host = uri.Host;
+    var port = uri.Port > 0 ? uri.Port : 5432;
+    var database = uri.AbsolutePath.TrimStart('/');
+
+    return $"Host={host};Port={port};Database={database};Username={user};Password={password};SSL Mode=Require;Trust Server Certificate=true;";
+}
+
+public class MockCurrentUserService : ICurrentUserService
+{
+    public Guid UserId { get; } = Guid.NewGuid();
+    public UserRole Role { get; } = UserRole.Teacher;
+    public Guid[] UserGroupIds { get; } = Array.Empty<Guid>();
+}
