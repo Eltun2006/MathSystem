@@ -456,7 +456,7 @@ async function renderStudentPortal(container, session) {
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:1rem;">
         <div>
           <h2 style="font-size:1.3rem;">Xoş gəldiniz, ${session.fullName} 👋</h2>
-          <p style="color:var(--text-muted);font-size:0.875rem;margin-top:0.25rem;" id="group-label">Yüklənir...</p>
+          <p style="color:var(--text-muted);font-size:0.875rem;margin-top:0.25rem;">Təyin olunduğunuz qrup materialları aşağıda göstərilir</p>
         </div>
         <div class="badge badge-green" style="font-size:0.85rem;padding:6px 14px;">🔒 Qrup İzolasiyası Aktivdir</div>
       </div>

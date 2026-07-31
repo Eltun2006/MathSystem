@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("MathPlatform")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+a3ea8b1d648982399135806fd0259724972b6955")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+19335b86c3c90c39d4202c97349cc4ececeaea4c")]
 [assembly: System.Reflection.AssemblyProductAttribute("MathPlatform")]
 [assembly: System.Reflection.AssemblyTitleAttribute("MathPlatform")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
